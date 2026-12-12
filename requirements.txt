@@ -1,0 +1,17 @@
+# Núcleo
+requests
+numpy
+sounddevice
+miniaudio
+websockets>=13
+edge-tts
+SpeechRecognition
+PyAudio
+faster-whisper
+
+# Opcional: voz local con Piper (MOTOR_VOZ = "piper")
+piper-tts
+
+# Opcional: Whisper en GPU NVIDIA (si no, corre en el procesador)
+# nvidia-cublas-cu12
+# nvidia-cudnn-cu12==9.*

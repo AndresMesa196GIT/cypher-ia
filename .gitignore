@@ -1,0 +1,24 @@
+# Entornos virtuales
+venv*/
+.venv/
+
+# Cache de Python
+__pycache__/
+*.pyc
+
+# Secretos
+.env
+*.key
+
+# Voces de Piper (pesadas, se descargan con probar_piper.py)
+voces_piper/
+
+# Audio y video generados
+*.wav
+*.mp3
+*.mp4
+*.webm
+
+# Windows
+desktop.ini
+Thumbs.db

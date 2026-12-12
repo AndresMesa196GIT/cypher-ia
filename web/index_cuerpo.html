@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cypher (cuerpo completo - prueba)</title>
+<style>
+  :root {
+    --acento: #3fd8ff;          /* cambia según el estado de Cypher */
+    --acento-suave: rgba(63, 216, 255, 0.35);
+    --panel: rgba(4, 22, 34, 0.72);
+    --borde: rgba(63, 216, 255, 0.35);
+    --texto: #bfefff;
+    --tenue: #5f97ab;
+    --px: 0;                    /* parallax con el mouse (-1 a 1) */
+    --py: 0;
+  }
+  body.fase-escuchando { --acento: #3fd8ff; --acento-suave: rgba(63, 216, 255, 0.35); }
+  body.fase-pensando   { --acento: #b48cff; --acento-suave: rgba(180, 140, 255, 0.35); }
+  body.fase-hablando   { --acento: #5fffd0; --acento-suave: rgba(95, 255, 208, 0.35); }
+  body.fase-inactivo   { --acento: #3a7d95; --acento-suave: rgba(58, 125, 149, 0.3); }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: radial-gradient(ellipse 70% 60% at 55% 55%, #062233 0%, #020b12 55%, #000 100%);
+    font-family: "Segoe UI", Consolas, monospace;
+    color: var(--texto);
+  }
+
+  /* ================= FONDO ================= */
+  #particulas { position: fixed; inset: 0; z-index: 0; }
+  #piso {
+    position: fixed; left: -50%; right: -50%; bottom: -10vh; height: 55vh;
+    background-image:
+      linear-gradient(rgba(63, 216, 255, 0.13) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(63, 216, 255, 0.13) 1px, transparent 1px);
+    background-size: 60px 60px;
+    transform: perspective(600px) rotateX(70deg);
+    transform-origin: bottom;
+    -webkit-mask-image: linear-gradient(to top, #000 10%, transparent 90%);
+    mask-image: linear-gradient(to top, #000 10%, transparent 90%);
+    animation: avanzaPiso 6s linear infinite;
+    z-index: 0;
+  }
+  @keyframes avanzaPiso { to { background-position: 0 60px, 0 0; } }
+  #vineta {
+    position: fixed; inset: 0; pointer-events: none; z-index: 1;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.75) 100%);
+  }
+
+  /* ================= BARRA SUPERIOR ================= */
+  #barra {
+    position: fixed; top: 0; left: 0; right: 0; height: 52px; z-index: 10;
+    display: flex; align-items: center; gap: 28px; padding: 0 26px;
+    background: linear-gradient(to bottom, rgba(2, 16, 26, 0.95), rgba(2, 16, 26, 0.55));
+    border-bottom: 1px solid var(--borde);
+  }
+  #logo { font-size: 20px; letter-spacing: 3px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  #logo b { color: var(--acento); transition: color 0.4s; }
+  #logo small { color: var(--tenue); font-weight: 400; letter-spacing: 2px; font-size: 13px; }
+  #pestanas { display: flex; gap: 22px; font-size: 12px; letter-spacing: 1.5px; color: var(--tenue); }
+  #pestanas span.activa { color: var(--texto); border-bottom: 2px solid var(--acento); padding-bottom: 4px; }
+  #barraDer { margin-left: auto; display: flex; align-items: center; gap: 18px; font-size: 12px; letter-spacing: 1px; }
+  #punto { width: 9px; height: 9px; border-radius: 50%; background: #c33; box-shadow: 0 0 8px #c33; display: inline-block; margin-right: 6px; }
+  #punto.ok { background: #3c6; box-shadow: 0 0 8px #3c6; }
+  #reloj { color: var(--tenue); font-family: Consolas, monospace; }
+
+  /* ================= FICHA (panel izquierdo) ================= */
+  #ficha {
+    position: fixed; top: 74px; left: 24px; width: 310px; z-index: 10;
+    background: var(--panel); border: 1px solid var(--borde); border-radius: 10px;
+    padding: 18px 20px; backdrop-filter: blur(6px);
+    box-shadow: 0 0 30px rgba(63, 216, 255, 0.08) inset;
+  }
+  #ficha::before, #ficha::after {           /* esquinas tipo HUD */
+    content: ""; position: absolute; width: 16px; height: 16px; border: 2px solid var(--acento);
+    transition: border-color 0.4s;
+  }
+  #ficha::before { top: -2px; left: -2px; border-right: 0; border-bottom: 0; }
+  #ficha::after { bottom: -2px; right: -2px; border-left: 0; border-top: 0; }
+  .etiqueta { font-size: 10px; letter-spacing: 1.6px; color: var(--tenue); text-transform: uppercase; margin-top: 12px; }
+  .etiqueta:first-child { margin-top: 0; }
+  .valor { font-size: 14px; letter-spacing: 1px; margin-top: 3px; }
+  #nombre { font-size: 34px; font-weight: 600; letter-spacing: 4px; color: var(--acento); transition: color 0.4s; margin-top: 2px; }
+  #estadoTxt { color: var(--acento); font-weight: 600; transition: color 0.4s; }
+  #bio { font-size: 12.5px; line-height: 1.5; color: #9fd3e3; margin-top: 4px; }
+  .sistema { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12px; margin-top: 6px; }
+  .sistema span:nth-child(odd) { color: var(--tenue); }
+  .metrica { display: grid; grid-template-columns: 70px 1fr 44px; align-items: center; gap: 8px; font-size: 11.5px; margin-top: 5px; }
+  .metrica .barraM { height: 5px; background: rgba(63, 216, 255, 0.12); border-radius: 3px; overflow: hidden; }
+  .metrica .barraM i { display: block; height: 100%; width: 0; background: var(--acento); transition: width 0.6s, background 0.4s; }
+  .metrica em { font-style: normal; text-align: right; color: var(--texto); font-family: Consolas, monospace; }
+  .botones { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .botones button {
+    padding: 9px 12px; border-radius: 6px; cursor: pointer; letter-spacing: 1.5px; font-size: 12px;
+    background: rgba(63, 216, 255, 0.07); color: var(--texto); border: 1px solid var(--borde);
+    font-family: inherit; text-align: left; transition: background 0.2s;
+  }
+  .botones button:hover { background: rgba(63, 216, 255, 0.18); }
+  .botones button.activo { background: var(--acento); color: #011; }
+
+  /* ================= ESCENARIO ================= */
+  #escenario {
+    position: fixed; inset: 52px 0 0 340px; z-index: 5;
+    perspective: 1400px;
+  }
+  #mundo {
+    position: absolute; inset: 0;
+    transform-style: preserve-3d;
+    transform: rotateY(calc(var(--px) * 4deg)) rotateX(calc(var(--py) * -3deg));
+    transition: transform 0.25s ease-out;
+  }
+
+  /* Pedestal del proyector */
+  #pedestal {
+    position: absolute; left: 50%; bottom: 3vh; width: 58vh; height: 17vh;
+    transform: translateX(-50%);
+  }
+  .disco {
+    position: absolute; left: 50%; top: 50%; border-radius: 50%;
+    transform: translate(-50%, -50%) scaleY(0.28);
+  }
+  .disco.base {
+    width: 100%; aspect-ratio: 1;
+    background: radial-gradient(circle, #0c2b3a 0%, #071a25 55%, #030d14 70%, transparent 71%);
+    box-shadow: 0 0 0 3px #0e3446, 0 0 0 6px #08202d;
+  }
+  .disco.luz {
+    width: 46%; aspect-ratio: 1;
+    background: radial-gradient(circle, #e9fdff 0%, var(--acento) 25%, var(--acento-suave) 55%, transparent 72%);
+    filter: blur(2px);
+    animation: latido 2.6s ease-in-out infinite;
+  }
+  .disco.anillo {
+    aspect-ratio: 1; border: 2px solid var(--acento); opacity: 0.75;
+    box-shadow: 0 0 12px var(--acento-suave), inset 0 0 12px var(--acento-suave);
+    transition: border-color 0.4s;
+  }
+  .disco.anillo.a1 { width: 64%; border-style: dashed; animation: gira 14s linear infinite; }
+  .disco.anillo.a2 { width: 82%; border-width: 1px; opacity: 0.5; animation: gira 22s linear infinite reverse; }
+  .disco.anillo.a3 { width: 96%; border-width: 3px; border-color: transparent; border-top-color: var(--acento); border-bottom-color: var(--acento); animation: gira 9s linear infinite; }
+  @keyframes gira { from { transform: translate(-50%, -50%) scaleY(0.28) rotate(0); } to { transform: translate(-50%, -50%) scaleY(0.28) rotate(360deg); } }
+  @keyframes latido { 50% { opacity: 0.65; } }
+
+  /* Cono de luz del proyector */
+  #cono {
+    position: absolute; left: 50%; bottom: 11.5vh; width: 70vh; height: 72vh;
+    transform: translateX(-50%);
+    clip-path: polygon(38% 100%, 62% 100%, 100% 0, 0 0);
+    background: linear-gradient(to top, var(--acento-suave), rgba(63, 216, 255, 0.04) 70%, transparent);
+    mix-blend-mode: screen; opacity: 0.55; pointer-events: none; filter: blur(14px);
+    animation: latido 3.4s ease-in-out infinite;
+  }
+
+  /* Zona del avatar + llamadas */
+  #zona {
+    position: absolute; left: 50%; bottom: 7vh; height: 84vh; aspect-ratio: 756 / 1344;
+    transform: translateX(-50%);
+  }
+  #flota { position: absolute; inset: 0; animation: flotar 6s ease-in-out infinite; }
+  @keyframes flotar { 50% { transform: translateY(-1.2vh); } }
+
+  #avatar {
+    position: absolute; inset: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  #avatar video { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 0.08s linear; }
+  body.holo #capa {
+    position: absolute; inset: 0;
+    filter: drop-shadow(0 0 4px rgba(120, 235, 255, 0.55)) drop-shadow(0 0 22px var(--acento-suave));
+    opacity: 0.93;
+    animation: parpadeo 7s infinite steps(1), glitch 9s infinite steps(1);
+  }
+  #capa { position: absolute; inset: 0; }
+  body.holo #avatar::after {           /* rejilla de píxeles */
+    content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 3;
+    background-image:
+      linear-gradient(rgba(0, 8, 16, 0.38) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0, 8, 16, 0.38) 1px, transparent 1px);
+    background-size: 3px 3px; mix-blend-mode: multiply;
+  }
+  body.holo #avatar::before {          /* barra de luz que baja */
+    content: ""; position: absolute; left: 0; right: 0; height: 12%; top: -15%; z-index: 2; pointer-events: none;
+    background: linear-gradient(to bottom, rgba(150, 240, 255, 0), rgba(150, 240, 255, 0.16), rgba(150, 240, 255, 0));
+    mix-blend-mode: screen;
+    -webkit-mask-image: radial-gradient(ellipse 40% 55% at 50% 50%, #000 55%, transparent 100%);
+    mask-image: radial-gradient(ellipse 40% 55% at 50% 50%, #000 55%, transparent 100%);
+    animation: barrido 4.5s linear infinite;
+  }
+  @keyframes parpadeo { 0% { opacity: 0.93; } 37% { opacity: 0.74; } 38% { opacity: 0.93; } 71% { opacity: 0.85; } 72% { opacity: 0.93; } }
+  @keyframes glitch { 0% { transform: translateX(0); } 63% { transform: translateX(3px) skewX(-2deg); } 64% { transform: translateX(-2px); } 65% { transform: translateX(0); } }
+  @keyframes barrido { from { top: -15%; } to { top: 105%; } }
+
+  /* Anillos que orbitan alrededor del pecho */
+  .orbita {
+    position: absolute; left: 50%; border-radius: 50%; pointer-events: none;
+    border: 1px solid var(--acento); opacity: 0.55;
+    box-shadow: 0 0 10px var(--acento-suave);
+    transition: border-color 0.4s;
+  }
+  .orbita.o1 { top: 62%; width: 120%; aspect-ratio: 1; margin-left: -60%; margin-top: -60%; transform: scaleY(0.12); border-style: dashed; animation: orbitar 16s linear infinite; }
+  .orbita.o2 { top: 35%; width: 92%; aspect-ratio: 1; margin-left: -46%; margin-top: -46%; transform: scaleY(0.1); opacity: 0.3; animation: orbitar 24s linear infinite reverse; }
+  @keyframes orbitar { from { transform: scaleY(0.12) rotate(0); } to { transform: scaleY(0.12) rotate(360deg); } }
+
+  /* Anillo de estado (respira, gira o vibra según la fase) */
+  #anilloEstado {
+    position: absolute; left: 50%; top: 22%; width: 70%; aspect-ratio: 1;
+    transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none;
+    border: 2px solid transparent;
+    border-top-color: var(--acento); border-left-color: var(--acento-suave);
+    opacity: 0.35; transition: opacity 0.4s, border-color 0.4s;
+  }
+  body.fase-escuchando #anilloEstado { animation: respira 2.4s ease-in-out infinite; opacity: 0.45; }
+  body.fase-pensando #anilloEstado { animation: giraEstado 1.1s linear infinite; opacity: 0.8; border-right-color: var(--acento); }
+  body.fase-hablando #anilloEstado { opacity: 0.25; }
+  @keyframes respira { 50% { transform: translate(-50%, -50%) scale(1.04); opacity: 0.2; } }
+  @keyframes giraEstado { to { transform: translate(-50%, -50%) rotate(360deg); } }
+
+  /* Llamadas (etiquetas con línea) */
+  .llamada {
+    position: absolute; font-size: 11px; letter-spacing: 1.4px; white-space: nowrap;
+    padding: 6px 12px; border: 1px solid var(--borde); border-radius: 4px;
+    background: rgba(3, 20, 30, 0.75); color: var(--texto);
+  }
+  .llamada b { color: var(--acento); font-weight: 600; transition: color 0.4s; }
+  .llamada::after {
+    content: ""; position: absolute; top: 50%; height: 1px; width: 70px;
+    background: linear-gradient(90deg, var(--acento), transparent);
+  }
+  .llamada.der::after { right: 100%; background: linear-gradient(270deg, var(--acento), transparent); }
+  .llamada.izq::after { left: 100%; }
+  #llNucleo { left: 92%; top: 10%; }
+  #llProy   { left: 100%; top: 35%; }
+  #llEstado { right: 100%; top: 22%; }
+
+  /* Monitor de audio */
+  #monitor {
+    position: absolute; left: 100%; top: 55%; width: 210px; height: 96px;
+    border: 1px solid var(--borde); border-radius: 8px; background: rgba(3, 20, 30, 0.75);
+    padding: 8px 10px;
+  }
+  #monitor .etiqueta { margin: 0 0 4px; }
+  #onda { width: 100%; height: 62px; display: block; }
+
+  /* Desintegración en cubos (al despedirse) */
+  #cubos {
+    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; display: none;
+    filter: drop-shadow(0 0 4px rgba(120, 235, 255, 0.55)) drop-shadow(0 0 18px var(--acento-suave));
+  }
+  body.efecto #cubos { display: block; }
+  body.efecto #capa, body.ausente #capa { opacity: 0 !important; }
+  body.ausente #anilloEstado, body.ausente .orbita { opacity: 0.08; }
+
+  /* Holograma apagado (tecla H) */
+  body:not(.holo) #cono, body:not(.holo) .orbita, body:not(.holo) #anilloEstado { display: none; }
+
+  /* Pestañas */
+  #pestanas span { cursor: pointer; padding-bottom: 4px; border-bottom: 2px solid transparent; transition: color 0.2s; }
+  #pestanas span:hover { color: var(--texto); }
+  .seccion { display: none; }
+  .seccion.visible { display: block; }
+  .tabla { width: 100%; border-collapse: collapse; font-size: 11.5px; margin-top: 6px; font-family: Consolas, monospace; }
+  .tabla th { color: var(--tenue); font-weight: 400; text-align: right; padding: 3px 0; border-bottom: 1px solid var(--borde); }
+  .tabla th:first-child, .tabla td:first-child { text-align: left; }
+  .tabla td { text-align: right; padding: 4px 0; border-bottom: 1px solid rgba(63, 216, 255, 0.08); }
+  #chat { max-height: 52vh; overflow-y: auto; margin-top: 8px; padding-right: 4px; display: flex; flex-direction: column; gap: 8px; }
+  #chat .msg { font-size: 12px; line-height: 1.45; padding: 7px 9px; border-radius: 6px; border: 1px solid var(--borde); }
+  #chat .msg.usuario { background: rgba(63, 216, 255, 0.06); }
+  #chat .msg.cypher { background: rgba(95, 255, 208, 0.05); border-color: rgba(95, 255, 208, 0.3); }
+  #chat .msg b { display: block; font-size: 10px; letter-spacing: 1.4px; color: var(--tenue); margin-bottom: 2px; }
+  #chat .vacio { font-size: 12px; color: var(--tenue); }
+  .indicador { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #666; }
+  .indicador.ok { background: #3c6; box-shadow: 0 0 6px #3c6; }
+  .indicador.mal { background: #c33; box-shadow: 0 0 6px #c33; }
+  .proximo { margin-top: 14px; font-size: 11.5px; color: var(--tenue); border: 1px dashed var(--borde); border-radius: 6px; padding: 8px 10px; line-height: 1.5; }
+
+  #ayuda { position: fixed; bottom: 8px; right: 14px; font-size: 10.5px; letter-spacing: 1px; color: var(--tenue); opacity: 0.6; z-index: 10; }
+</style>
+</head>
+<body class="holo fase-inactivo ausente">
+
+<canvas id="particulas"></canvas>
+<div id="piso"></div>
+<div id="vineta"></div>
+
+<!-- ============ BARRA SUPERIOR ============ -->
+<div id="barra">
+  <div id="logo">◈ <b>CYPHER</b> <small>// NÚCLEO-LOCAL</small></div>
+  <div id="pestanas">
+    <span class="activa" data-tab="resumen">RESUMEN</span><span data-tab="sistema">SISTEMA</span><span data-tab="memoria">MEMORIA</span><span data-tab="red">RED</span>
+  </div>
+  <div id="barraDer">
+    <span><span id="punto"></span><span id="textoConexion">ESPERANDO A PYTHON</span></span>
+    <span id="reloj">--:--:--</span>
+  </div>
+</div>
+
+<!-- ============ FICHA ============ -->
+<div id="ficha">
+ <div class="seccion visible" id="tabResumen">
+  <div class="etiqueta">Protocolo de personaje</div>
+  <div id="nombre">CYPHER</div>
+  <div class="etiqueta">Clasificación</div>
+  <div class="valor">MENTOR // BLUE TEAM</div>
+  <div class="etiqueta">Estado</div>
+  <div class="valor" id="estadoTxt">EN ESPERA</div>
+  <div class="etiqueta">Perfil</div>
+  <div id="bio">IA local de guía y defensa. Acompaña el aprendizaje en ciberseguridad, redes y blue team, sin salir del equipo.</div>
+
+  <div class="etiqueta">Última respuesta</div>
+  <div class="metrica"><span>Oído</span><span class="barraM"><i id="bOido"></i></span><em id="mOido">—</em></div>
+  <div class="metrica"><span>Cerebro</span><span class="barraM"><i id="bCerebro"></i></span><em id="mCerebro">—</em></div>
+  <div class="metrica"><span>Voz</span><span class="barraM"><i id="bVoz"></i></span><em id="mVoz">—</em></div>
+  <div class="metrica"><span>Total</span><span class="barraM"><i id="bTotal"></i></span><em id="mTotal">—</em></div>
+ </div>
+
+ <div class="seccion" id="tabSistema">
+  <div class="etiqueta">Módulos</div>
+  <div class="sistema">
+    <span>Cerebro</span><span id="sCerebro">—</span>
+    <span>Oído</span><span id="sOido">—</span>
+    <span>Voz</span><span id="sVoz">—</span>
+    <span>Ejecución</span><span>100% local</span>
+  </div>
+  <div class="etiqueta">Últimas respuestas (segundos)</div>
+  <table class="tabla">
+    <thead><tr><th>Hora</th><th>Oído</th><th>Cerebro</th><th>Voz</th><th>Total</th></tr></thead>
+    <tbody id="tablaTiempos"><tr><td colspan="5" style="text-align:left;color:var(--tenue)">Aún sin respuestas</td></tr></tbody>
+  </table>
+ </div>
+
+ <div class="seccion" id="tabMemoria">
+  <div class="etiqueta">Conversación de esta sesión</div>
+  <div id="chat"><div class="vacio">Cuando hables con Cypher, la conversación aparece aquí.</div></div>
+ </div>
+
+ <div class="seccion" id="tabRed">
+  <div class="etiqueta">Estado de la red</div>
+  <div class="sistema">
+    <span>Equipo</span><span id="rEquipo">—</span>
+    <span>IP local</span><span id="rIp">—</span>
+    <span>Internet</span><span><i class="indicador" id="rInd"></i><span id="rInternet">—</span></span>
+    <span>Latencia</span><span id="rLatencia">—</span>
+    <span>Revisado</span><span id="rHora">—</span>
+  </div>
+  <div class="proximo">Próximamente: lista de dispositivos conectados a la red y alertas de dispositivos desconocidos (modo defensor).</div>
+ </div>
+
+  <div class="botones">
+    <button id="btnHablar">▸ SIMULAR VOZ</button>
+    <button id="btnMic">▸ PROBAR CON MICRÓFONO</button>
+    <button id="btnHolo">▸ HOLOGRAMA: ON</button>
+    <button id="btnReiniciar">▸ REINICIAR CYPHER</button>
+  </div>
+</div>
+
+<!-- ============ ESCENARIO ============ -->
+<div id="escenario">
+  <div id="mundo">
+    <div id="cono"></div>
+    <div id="pedestal">
+      <div class="disco base"></div>
+      <div class="disco anillo a3"></div>
+      <div class="disco anillo a2"></div>
+      <div class="disco anillo a1"></div>
+      <div class="disco luz"></div>
+    </div>
+
+    <div id="zona">
+      <div id="flota">
+        <div class="orbita o2"></div>
+        <div id="anilloEstado"></div>
+        <div id="avatar">
+          <div id="capa">
+            <img id="imgCuerpo" src="cypher_cuerpo_holo.png" style="position:absolute;inset:0;width:100%;height:100%"><video id="vQuieto" muted></video><video id="vHablando" muted style="opacity:0"></video>
+          </div>
+          <canvas id="cubos"></canvas>
+        </div>
+        <div class="orbita o1"></div>
+      </div>
+
+      <div class="llamada der" id="llNucleo">NÚCLEO NEURAL: <b id="lCerebro">—</b></div>
+      <div class="llamada der" id="llProy">PROYECCIÓN HOLO: <b id="lHolo">ACTIVA</b></div>
+      <div class="llamada izq" id="llEstado">ESTADO: <b id="lEstado">EN ESPERA</b></div>
+      <div id="monitor">
+        <div class="etiqueta">Transmisión de audio</div>
+        <canvas id="onda"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="ayuda">H = HOLOGRAMA · T = PANEL ON/OFF · D = PROBAR DESINTEGRACIÓN</div>
+
+<script>
+// ============================================================
+// CONFIGURACIÓN
+// ============================================================
+const URL_WEBSOCKET = "ws://localhost:8765";
+const UMBRAL_VOZ = 0.08;        // volumen desde el que cuenta como "hablando"
+const ESPERA_SILENCIO = 300;    // ms de silencio antes de volver al clip en reposo
+const TRAMO_BOCA = [0.3, 4.8];  // segundos del clip hablando donde la boca se mueve
+
+const NOMBRES_FASE = {
+  inactivo: "EN ESPERA", escuchando: "ESCUCHANDO", pensando: "PROCESANDO", hablando: "TRANSMITIENDO",
+};
+
+// ============================================================
+// ESTADO
+// ============================================================
+const $ = (id) => document.getElementById(id);
+const vQuieto = $("vQuieto"), vHablando = $("vHablando");
+let hayClipQuieto = true;
+let pythonHablando = false;
+let ultimaVoz = 0;
+let mostrandoHablando = false;
+let fuenteManual = false;
+let manualHablando = false;
+let fasePython = "inactivo";    // lo que dice Python con {"tipo":"fase"}
+let volumenActual = 0;
+const historial = new Array(48).fill(0);   // volumen reciente para la onda
+
+vQuieto.addEventListener("error", () => {
+  if (!hayClipQuieto) return;
+  hayClipQuieto = false;
+  vQuieto.loop = false;
+  vQuieto.src = "cypher_hablando.webm";
+  vQuieto.addEventListener("loadeddata", () => { vQuieto.pause(); vQuieto.currentTime = 0; }, { once: true });
+}, { once: true });
+vQuieto.play().catch(() => {});
+
+vHablando.loop = false;
+vHablando.addEventListener("loadeddata", () => {
+  vHablando.currentTime = TRAMO_BOCA[0];
+  vHablando.play().catch(() => {});
+}, { once: true });
+
+function ponerVolumen(valor) {
+  const v = Math.max(0, Math.min(1, Number(valor) || 0));
+  volumenActual = v;
+  if (v > UMBRAL_VOZ) ultimaVoz = performance.now();
+}
+
+// ============================================================
+// FASE (escuchando / pensando / hablando) -> colores y textos
+// ============================================================
+let faseMostrada = "";
+function ponerFase(fase) {
+  if (ausente || efectoActivo) return;
+  if (fase === faseMostrada) return;
+  faseMostrada = fase;
+  document.body.classList.remove("fase-inactivo", "fase-escuchando", "fase-pensando", "fase-hablando");
+  document.body.classList.add("fase-" + fase);
+  $("estadoTxt").textContent = NOMBRES_FASE[fase];
+  $("lEstado").textContent = NOMBRES_FASE[fase];
+}
+
+// ============================================================
+// BUCLE PRINCIPAL (clips + fase + onda)
+// ============================================================
+const onda = $("onda"), ctxOnda = onda.getContext("2d");
+let ultimoMuestreo = 0;
+
+function actualizar(ahora) {
+  const hablando = pythonHablando || manualHablando || (ahora - ultimaVoz < ESPERA_SILENCIO);
+
+  if (vHablando.currentTime >= TRAMO_BOCA[1] || vHablando.ended) {
+    vHablando.currentTime = TRAMO_BOCA[0];
+    vHablando.play().catch(() => {});
+  }
+  if (vHablando.paused && vHablando.readyState >= 2) vHablando.play().catch(() => {});
+  if (hablando !== mostrandoHablando) {
+    mostrandoHablando = hablando;
+    vHablando.style.opacity = hablando ? 1 : 0;
+  }
+
+  ponerFase(hablando ? "hablando" : fasePython);
+
+  // Versión de imagen fija: mientras habla, el holograma brilla al ritmo de la voz
+  const img = document.getElementById("imgCuerpo");
+  const brillo = hablando ? 1 + Math.min(0.45, volumenActual * 0.6) : 1;
+  img.style.filter = `brightness(${brillo.toFixed(2)})`;
+
+  // Onda de audio: guarda un valor cada 40 ms
+  if (ahora - ultimoMuestreo > 40) {
+    ultimoMuestreo = ahora;
+    let v = volumenActual;
+    if (manualHablando) v = 0.35 + Math.random() * 0.6;
+    else if (!hablando) v = 0.03 + Math.random() * 0.04;   // ruido de fondo
+    historial.push(v); historial.shift();
+    volumenActual *= 0.6;
+    dibujarOnda();
+  }
+  requestAnimationFrame(actualizar);
+}
+requestAnimationFrame(actualizar);
+
+function dibujarOnda() {
+  const w = onda.width = onda.clientWidth * devicePixelRatio;
+  const h = onda.height = onda.clientHeight * devicePixelRatio;
+  const color = getComputedStyle(document.body).getPropertyValue("--acento").trim();
+  ctxOnda.clearRect(0, 0, w, h);
+  const n = historial.length, ancho = w / n;
+  ctxOnda.fillStyle = color;
+  ctxOnda.shadowColor = color; ctxOnda.shadowBlur = 6 * devicePixelRatio;
+  for (let i = 0; i < n; i++) {
+    const alto = Math.max(2, historial[i] * h * 0.9);
+    ctxOnda.globalAlpha = 0.35 + 0.65 * (i / n);
+    ctxOnda.fillRect(i * ancho + 1, (h - alto) / 2, ancho - 2, alto);
+  }
+  ctxOnda.globalAlpha = 1;
+}
+
+// ============================================================
+// MÉTRICAS E INFO QUE MANDA PYTHON
+// ============================================================
+function ponerMetrica(nombre, segundos, maximo) {
+  if (segundos == null) return;
+  $("m" + nombre).textContent = segundos.toFixed(1) + " s";
+  $("b" + nombre).style.width = Math.min(100, (segundos / maximo) * 100) + "%";
+}
+function ponerInfo(d) {
+  if (d.cerebro) { $("sCerebro").textContent = d.cerebro; $("lCerebro").textContent = d.cerebro; }
+  if (d.oido) $("sOido").textContent = d.oido;
+  if (d.voz) $("sVoz").textContent = d.voz;
+}
+
+// ============================================================
+// DESINTEGRACIÓN EN CUBOS (estilo "Pixels")
+//   desintegrar(false): Cypher se deshace en cubos que salen volando
+//   desintegrar(true):  los cubos vuelven y lo arman (al reconectar)
+// ============================================================
+const TAM_CUBO = 9;          // tamaño de cada cubo en píxeles de pantalla
+const DURACION_EFECTO = 2400;
+let efectoActivo = false;
+let ausente = true;          // empieza oculto: se arma con cubos cuando conecta Python
+
+async function esperarImagen(fuente) {
+  // Espera (máx. 2 s) a que el video o la imagen tengan un cuadro listo para fotografiar
+  const limite = performance.now() + 2000;
+  while (performance.now() < limite) {
+    if (fuente.tagName === "IMG" ? fuente.complete && fuente.naturalWidth : fuente.readyState >= 2) return;
+    await new Promise(r => setTimeout(r, 50));
+  }
+}
+
+async function desintegrar(armar = false) {
+  if (efectoActivo) return;
+  efectoActivo = true;
+
+  const lienzoC = $("cubos"), c = lienzoC.getContext("2d");
+  // Se mide el contenedor (el lienzo está oculto hasta que empieza el efecto)
+  const ancho = Math.round($("avatar").clientWidth), alto = Math.round($("avatar").clientHeight);
+  lienzoC.width = ancho; lienzoC.height = alto;
+
+  // Foto del cuadro que se ve en este momento (o del clip quieto si no hay)
+  const foto = document.createElement("canvas");
+  foto.width = ancho; foto.height = alto;
+  const fuente = document.getElementById("imgCuerpo");   // versión de prueba: imagen fija
+  await esperarImagen(fuente);
+  try { foto.getContext("2d").drawImage(fuente, 0, 0, ancho, alto); } catch (e) {}
+
+  // Un cubo por cada cuadrito de la imagen, cada uno con su dirección
+  const cubos = [];
+  for (let y = 0; y < alto; y += TAM_CUBO) {
+    for (let x = 0; x < ancho; x += TAM_CUBO) {
+      cubos.push({
+        x, y,
+        vx: (Math.random() - 0.5) * ancho * 0.9,
+        vy: -(Math.random() * alto * 0.6 + alto * 0.1),
+        // la ola empieza arriba y baja, con un poco de azar
+        retraso: (y / alto) * 0.55 + Math.random() * 0.25,
+      });
+    }
+  }
+
+  document.body.classList.add("efecto");
+  const inicio = performance.now();
+  return new Promise((listo) => {
+    function cuadro(ahora) {
+      let t = Math.min(1, (ahora - inicio) / DURACION_EFECTO);
+      const tiempo = armar ? 1 - t : t;
+      c.clearRect(0, 0, ancho, alto);
+      c.globalCompositeOperation = "source-over";
+      for (const q of cubos) {
+        const p = Math.max(0, Math.min(1, (tiempo - q.retraso * 0.6) / 0.55));
+        if (p >= 1) continue;
+        const e = p * p;                              // acelera al salir
+        const lado = TAM_CUBO * (1 - 0.45 * p);
+        c.globalAlpha = 1 - p;
+        c.drawImage(foto, q.x, q.y, TAM_CUBO, TAM_CUBO,
+                    q.x + q.vx * e, q.y + q.vy * e, lado, lado);
+      }
+      // Borde claro solo donde hay cubos con imagen: les da aspecto de bloque
+      c.globalAlpha = 0.5;
+      c.globalCompositeOperation = "source-atop";
+      c.strokeStyle = "rgba(200, 250, 255, 0.9)";
+      c.lineWidth = 1;
+      for (const q of cubos) {
+        const p = Math.max(0, Math.min(1, (tiempo - q.retraso * 0.6) / 0.55));
+        if (p <= 0.02 || p >= 1) continue;
+        const e = p * p, lado = TAM_CUBO * (1 - 0.45 * p);
+        c.strokeRect(q.x + q.vx * e + 0.5, q.y + q.vy * e + 0.5, lado - 1, lado - 1);
+      }
+      c.globalAlpha = 1;
+      c.globalCompositeOperation = "source-over";
+
+      if (t < 1) return requestAnimationFrame(cuadro);
+      document.body.classList.remove("efecto");
+      ausente = !armar;
+      document.body.classList.toggle("ausente", ausente);
+      c.clearRect(0, 0, ancho, alto);
+      efectoActivo = false;
+      listo();
+    }
+    requestAnimationFrame(cuadro);
+  });
+}
+
+// Python avisa la despedida: espera a que termine de hablar y se desintegra
+async function despedirse() {
+  const esperarHasta = performance.now() + 8000;
+  while ((pythonHablando || mostrandoHablando) && performance.now() < esperarHasta) {
+    await new Promise(r => setTimeout(r, 100));
+  }
+  await desintegrar(false);
+  $("estadoTxt").textContent = "DESCONECTADO";
+  $("lEstado").textContent = "DESCONECTADO";
+}
+
+// ============================================================
+// PESTAÑAS
+// ============================================================
+const SECCIONES = { resumen: "tabResumen", sistema: "tabSistema", memoria: "tabMemoria", red: "tabRed" };
+document.querySelectorAll("#pestanas span").forEach((pestana) => {
+  pestana.addEventListener("click", () => {
+    document.querySelectorAll("#pestanas span").forEach(p => p.classList.remove("activa"));
+    pestana.classList.add("activa");
+    Object.values(SECCIONES).forEach(id => $(id).classList.remove("visible"));
+    $(SECCIONES[pestana.dataset.tab]).classList.add("visible");
+  });
+});
+
+// Historial de tiempos (pestaña SISTEMA)
+const tiempos = [];
+function agregarTiempos(d) {
+  tiempos.unshift({ hora: new Date().toLocaleTimeString("es-CO", { hour12: false }), ...d });
+  tiempos.length = Math.min(tiempos.length, 8);
+  const f = (x) => (x == null ? "—" : x.toFixed(1));
+  $("tablaTiempos").innerHTML = tiempos.map(t =>
+    `<tr><td>${t.hora}</td><td>${f(t.oido)}</td><td>${f(t.cerebro)}</td><td>${f(t.voz)}</td><td>${f(t.total)}</td></tr>`
+  ).join("");
+}
+
+// Conversación (pestaña MEMORIA)
+let chatVacio = true;
+function agregarMensaje(rol, texto) {
+  const chat = $("chat");
+  if (chatVacio) { chat.innerHTML = ""; chatVacio = false; }
+  const div = document.createElement("div");
+  div.className = "msg " + (rol === "usuario" ? "usuario" : "cypher");
+  const quien = document.createElement("b");
+  quien.textContent = rol === "usuario" ? "TÚ" : "CYPHER";
+  div.appendChild(quien);
+  div.appendChild(document.createTextNode(texto));
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+// Estado de la red (pestaña RED)
+function ponerRed(d) {
+  $("rEquipo").textContent = d.equipo || "—";
+  $("rIp").textContent = d.ip || "—";
+  $("rInternet").textContent = d.internet ? "CONECTADO" : "SIN CONEXIÓN";
+  $("rInd").className = "indicador " + (d.internet ? "ok" : "mal");
+  $("rLatencia").textContent = d.latencia_ms != null ? d.latencia_ms + " ms" : "—";
+  $("rHora").textContent = new Date().toLocaleTimeString("es-CO", { hour12: false });
+}
+
+// ============================================================
+// WEBSOCKET (conexión con Python)
+// ============================================================
+let wsActual = null;   // conexión abierta con Python (para mandarle órdenes)
+function conectar() {
+  let ws;
+  try { ws = new WebSocket(URL_WEBSOCKET); } catch (e) { setTimeout(conectar, 2000); return; }
+  ws.onopen = () => {
+    wsActual = ws;
+    $("punto").classList.add("ok");
+    $("textoConexion").textContent = "ENLACE ACTIVO";
+  };
+  ws.onmessage = (evento) => {
+    let d;
+    try { d = JSON.parse(evento.data); } catch (e) { return; }
+    if (d.tipo === "info") {
+      ponerInfo(d);
+      if (ausente) desintegrar(true);   // vuelve a armarse al reconectar
+      return;
+    }
+    if (d.tipo === "despedida") { despedirse(); return; }
+    if (d.tipo === "fase") { fasePython = d.fase || "inactivo"; return; }
+    if (d.tipo === "metricas") {
+      ponerMetrica("Oido", d.oido, 3); ponerMetrica("Cerebro", d.cerebro, 6);
+      ponerMetrica("Voz", d.voz, 3); ponerMetrica("Total", d.total, 8);
+      agregarTiempos(d);
+      return;
+    }
+    if (d.tipo === "mensaje") return agregarMensaje(d.rol, d.texto);
+    if (d.tipo === "red") return ponerRed(d);
+    if (fuenteManual) return;
+    if (typeof d === "number") ponerVolumen(d);
+    else if (d.tipo === "volumen") ponerVolumen(d.valor);
+    else if (d.tipo === "estado") pythonHablando = !!d.hablando;
+  };
+  ws.onclose = () => {
+    $("punto").classList.remove("ok");
+    $("textoConexion").textContent = "ESPERANDO A PYTHON";
+    pythonHablando = false;
+    fasePython = "inactivo";
+    setTimeout(conectar, 2000);
+  };
+  ws.onerror = () => ws.close();
+}
+conectar();
+
+// ============================================================
+// RELOJ, PARALLAX Y PARTÍCULAS
+// ============================================================
+setInterval(() => { $("reloj").textContent = new Date().toLocaleTimeString("es-CO", { hour12: false }); }, 1000);
+
+document.addEventListener("mousemove", (e) => {
+  const raiz = document.documentElement.style;
+  raiz.setProperty("--px", ((e.clientX / innerWidth) * 2 - 1).toFixed(3));
+  raiz.setProperty("--py", ((e.clientY / innerHeight) * 2 - 1).toFixed(3));
+});
+
+const lienzo = $("particulas"), ctx = lienzo.getContext("2d");
+let puntos = [];
+function prepararParticulas() {
+  lienzo.width = innerWidth; lienzo.height = innerHeight;
+  puntos = Array.from({ length: 70 }, () => ({
+    x: Math.random() * innerWidth, y: Math.random() * innerHeight,
+    r: Math.random() * 1.6 + 0.4, v: Math.random() * 0.25 + 0.05, a: Math.random() * 0.5 + 0.15,
+  }));
+}
+function moverParticulas() {
+  ctx.clearRect(0, 0, lienzo.width, lienzo.height);
+  ctx.fillStyle = "#7fe6ff";
+  for (const p of puntos) {
+    p.y -= p.v;
+    if (p.y < -5) { p.y = lienzo.height + 5; p.x = Math.random() * lienzo.width; }
+    ctx.globalAlpha = p.a;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  requestAnimationFrame(moverParticulas);
+}
+addEventListener("resize", prepararParticulas);
+prepararParticulas(); moverParticulas();
+
+// ============================================================
+// TECLAS Y BOTONES DE PRUEBA
+// ============================================================
+function alternarHolo() {
+  const activo = document.body.classList.toggle("holo");
+  $("btnHolo").textContent = "▸ HOLOGRAMA: " + (activo ? "ON" : "OFF");
+  $("lHolo").textContent = activo ? "ACTIVA" : "PAUSADA";
+}
+document.addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  if (k === "h") alternarHolo();
+  if (k === "d") desintegrar(ausente);   // prueba del efecto: se deshace / se arma
+  if (k === "t") $("ficha").style.display = $("ficha").style.display === "none" ? "" : "none";
+});
+$("btnHolo").addEventListener("click", alternarHolo);
+
+// Reiniciar: pide confirmación con un segundo clic (sin ventanas emergentes)
+let confirmarReinicio = null;
+$("btnReiniciar").addEventListener("click", () => {
+  const boton = $("btnReiniciar");
+  if (!wsActual || wsActual.readyState !== 1) {
+    boton.textContent = "▸ PYTHON NO ESTÁ CONECTADO";
+    setTimeout(() => (boton.textContent = "▸ REINICIAR CYPHER"), 2000);
+    return;
+  }
+  if (!confirmarReinicio) {
+    boton.textContent = "▸ ¿SEGURO? CLIC OTRA VEZ";
+    boton.classList.add("activo");
+    confirmarReinicio = setTimeout(() => {
+      confirmarReinicio = null;
+      boton.textContent = "▸ REINICIAR CYPHER";
+      boton.classList.remove("activo");
+    }, 3000);
+    return;
+  }
+  clearTimeout(confirmarReinicio);
+  confirmarReinicio = null;
+  boton.textContent = "▸ REINICIANDO...";
+  wsActual.send(JSON.stringify({ tipo: "reiniciar" }));
+  setTimeout(() => { boton.textContent = "▸ REINICIAR CYPHER"; boton.classList.remove("activo"); }, 6000);
+});
+
+const btnHablar = $("btnHablar"), btnMic = $("btnMic");
+let intervaloManual = null, microfono = null;
+
+function pararManual() {
+  if (intervaloManual) clearInterval(intervaloManual);
+  intervaloManual = null;
+  if (microfono) {
+    microfono.stream.getTracks().forEach(p => p.stop());
+    microfono.contexto.close();
+    microfono = null;
+  }
+  btnHablar.classList.remove("activo");
+  btnMic.classList.remove("activo");
+  fuenteManual = false;
+  manualHablando = false;
+}
+
+btnHablar.addEventListener("click", () => {
+  const estabaActivo = btnHablar.classList.contains("activo");
+  pararManual();
+  if (estabaActivo) return;
+  fuenteManual = true;
+  btnHablar.classList.add("activo");
+  manualHablando = true;
+});
+
+btnMic.addEventListener("click", async () => {
+  const estabaActivo = btnMic.classList.contains("activo");
+  pararManual();
+  if (estabaActivo) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const contexto = new AudioContext();
+    const analizador = contexto.createAnalyser();
+    analizador.fftSize = 1024;
+    contexto.createMediaStreamSource(stream).connect(analizador);
+    const muestras = new Float32Array(analizador.fftSize);
+    microfono = { stream, contexto };
+    fuenteManual = true;
+    btnMic.classList.add("activo");
+    intervaloManual = setInterval(() => {
+      analizador.getFloatTimeDomainData(muestras);
+      let suma = 0;
+      for (const m of muestras) suma += m * m;
+      ponerVolumen(Math.min(1, Math.max(0, (Math.sqrt(suma / muestras.length) - 0.01) * 9)));
+    }, 40);
+  } catch (e) {
+    $("textoConexion").textContent = "SIN MICRÓFONO";
+  }
+});
+</script>
+</body>
+</html>
