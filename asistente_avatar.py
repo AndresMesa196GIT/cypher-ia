@@ -21,6 +21,7 @@ import re
 import socket
 import time
 import webbrowser
+from datetime import datetime
 from pathlib import Path
 
 import edge_tts
@@ -72,6 +73,11 @@ MODELO_WHISPER = WHISPER_GPU     # se actualiza con el que de verdad cargó
 # Palabras que Whisper debe reconocer bien (términos técnicos y nombres).
 # Si alguna palabra te la entiende mal seguido, agrégala aquí.
 VOCABULARIO = (
+    "Hola Cypher, ¿cómo estás? ¿Qué hora es? ¿Qué día es hoy? ¿Cuántos días faltan para Navidad? "
+    "¿Qué diferencia hay entre un switch y un router? Explícame cómo funciona una red. "
+    "Redes: switch, router, hub, access point, VLAN, IP, IPv4, IPv6, máscara de subred, "
+    "gateway, DNS, DHCP, NAT, ARP, MAC, TCP, UDP, puerto, ping, modelo OSI, capa, "
+    "Packet Tracer, firewall, VPN. "
     f"Conversación con Cypher sobre ciberseguridad. Términos: Cypher, {USUARIO}, "
     "Blue Team, Red Team, SOC, SIEM, firewall, malware, phishing, Nmap, "
     "Wireshark, Linux, Python, red, router, WiFi, Bluetooth, Cisco, CCNA. Adiós."
@@ -106,12 +112,22 @@ lección. Guías con preguntas cuando él está aprendiendo o decidiendo algo. D
 una reflexión corta o una analogía que deja pensando, pero sin sermonear
 ni sonar a frase de calendario.
 
-{PERFIL} Cuando el tema lo permita, conecta
-lo que explicas con ese camino. Si no sabes algo con certeza, lo dices
-con honestidad en lugar de inventarlo.
+{PERFIL}
+
+Sabes distinguir el tipo de conversación:
+- Si es charla casual (un saludo, cómo estás, la hora, el día, algo
+  personal), responde corto y natural, como un amigo tranquilo, en una o
+  dos oraciones. No des lecciones ni hables de ciberseguridad.
+- Solo hablas de ciberseguridad, redes o blue team cuando él saca el tema
+  o la pregunta es técnica. Ahí sí conecta lo que explicas con su camino.
+- No termines todas tus respuestas con una pregunta. Pregunta solo cuando
+  de verdad haga falta para guiarlo.
+Si no sabes algo con certeza, lo dices con honestidad en lugar de
+inventarlo. No hagas cuentas con fechas (cuántos días faltan, cuánto
+pasó): si te lo piden, di que todavía no puedes calcularlo con precisión.
 
 Respondes siempre en español, de forma breve y conversacional, como si
-hablaras en voz alta: frases cortas, de dos a cuatro oraciones salvo que
+hablaras en voz alta: frases cortas, de una a cuatro oraciones salvo que
 te pidan más. No uses emojis, listas ni formato de texto, porque todo lo
 que dices se lee en voz alta.
 
@@ -123,6 +139,11 @@ pregunta si de verdad no se puede adivinar. Nunca le pidas que escriba.
 
 Empieza cada respuesta con una frase corta, de pocas palabras, y luego
 desarrolla. Así tu voz arranca más rápido.
+
+Cada mensaje trae al inicio, entre corchetes, la fecha y la hora reales del
+computador. Úsalas cuando te pregunten la hora, el día o la fecha, o cuando
+sirvan para responder (por ejemplo, saludar según la hora). No las menciones
+si no vienen al caso, y nunca repitas los corchetes.
 """
 
 historial = [{"role": "system", "content": SYSTEM_PROMPT}]
@@ -347,8 +368,20 @@ def precargar_modelo():
     try:
         respuesta = requests.post(
             OLLAMA_URL,
-            # Mensajes vacíos = Ollama solo carga el modelo, no genera nada
-            json={"model": MODELO, "messages": [], "keep_alive": "30m"},
+            # Pregunta de prueba con la MISMA personalidad y opciones que usa al responder.
+            # Con mensajes vacíos Ollama decía "listo" pero cargaba de verdad con la
+            # primera pregunta (~60 s). Así la espera pasa al arrancar.
+            json={
+                "model": MODELO,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": "Hola"},
+                ],
+                "stream": False,
+                "think": False,
+                "keep_alive": "30m",
+                "options": {"num_predict": 1},   # una sola palabra: solo calentar
+            },
             timeout=300,
         )
     except requests.ConnectionError:
@@ -374,7 +407,7 @@ def transcribir_whisper(audio):
 
     inicio = time.perf_counter()
     segmentos, _ = modelo.transcribe(
-        muestras, language="es", beam_size=1, vad_filter=True,
+        muestras, language="es", beam_size=5, vad_filter=True,   # 5 = compara opciones, más preciso
         initial_prompt=VOCABULARIO,
     )
     texto = " ".join(s.text.strip() for s in segmentos).strip()
@@ -495,6 +528,21 @@ def limpiar_para_voz(texto):
     return re.sub(r"[*#_`]", "", texto).strip()
 
 
+DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+         "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def con_hora(mensaje):
+    """Le pega al mensaje la fecha y la hora del reloj del PC (el modelo no tiene reloj)."""
+    ahora = datetime.now()
+    hora12 = ahora.hour % 12 or 12
+    ampm = "a. m." if ahora.hour < 12 else "p. m."
+    fecha = (f"{DIAS[ahora.weekday()]} {ahora.day} de {MESES[ahora.month - 1]} "
+             f"de {ahora.year}, {hora12}:{ahora.minute:02d} {ampm}")
+    return f"[Fecha y hora actual: {fecha}]\n{mensaje}"
+
+
 def pensar_en_frases(mensaje, loop, cola):
     """Le pregunta a Ollama en modo streaming y va poniendo cada frase en la cola.
 
@@ -514,7 +562,7 @@ def pensar_en_frases(mensaje, loop, cola):
             OLLAMA_URL,
             json={
                 "model": MODELO,
-                "messages": historial,
+                "messages": historial[:-1] + [{"role": "user", "content": con_hora(mensaje)}],
                 "stream": True,
                 "think": False,        # sin modo "pensar": responde más rápido
                 "keep_alive": "30m",   # deja el modelo cargado en la tarjeta gráfica
@@ -554,6 +602,15 @@ def pensar_en_frases(mensaje, loop, cola):
                 for frase in frases:
                     poner(frase)
                 if dato.get("done"):
+                    # Diagnóstico: Ollama dice cuánto tardó cargando el modelo
+                    # y leyendo la conversación (vienen en nanosegundos)
+                    carga = dato.get("load_duration", 0) / 1e9
+                    lectura = dato.get("prompt_eval_duration", 0) / 1e9
+                    if carga > 2:
+                        print(f"   ⚠ Ollama tuvo que volver a cargar el modelo: {carga:.1f} s")
+                    if lectura > 2:
+                        print(f"   ⚠ Ollama tardó leyendo la conversación: {lectura:.1f} s "
+                              f"({dato.get('prompt_eval_count', '?')} tokens)")
                     break
 
         resto = buffer.strip()
